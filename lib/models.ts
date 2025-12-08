@@ -1,30 +1,57 @@
-// lib/models.ts
-import mongoose from 'mongoose';
+// src/lib/models.ts
+import mongoose, { Schema, Model, models } from "mongoose";
 
-const modelPaths = {
-  // CRITICAL FIX: Changed paths from alias (@/) to relative paths (../models/)
-  // This is much safer for dynamic imports in the Next.js server environment.
-  User: '../models/User',
-  Organisation: '../models/Organisation',
-  ApiKey: '../models/ApiKey',
-};
-
-/**
- * Safely imports and returns a Mongoose model from the global registry.
- * It forces registration if the model doesn't exist, preventing redefinition errors.
- */
-export async function getModel(modelName: keyof typeof modelPaths) {
-  // 1. Check if the model is already defined globally by Mongoose
-  // This is the safety check against model redefinition errors.
-  if (mongoose.models[modelName]) {
-    return mongoose.models[modelName];
-  }
-
-  // 2. Dynamically import the model file
-  // The path is resolved relative to the lib/models.ts file.
-  const modelModule = await import(modelPaths[modelName]);
-
-  // 3. Return the Mongoose model class
-  // We rely on the model file exporting the model instance (e.g., export const User = null;)
-  return modelModule[modelName];
+export interface IUser {
+  _id?: string;
+  email: string;
+  password: string;
+  organisationId?: string;
+  createdAt?: Date;
 }
+
+export interface IOrganisation {
+  _id?: string;
+  name: string;
+  createdAt?: Date;
+}
+
+//
+// --- USER MODEL ---
+//
+const UserSchema = new Schema<IUser>(
+  {
+    email: { type: String, unique: true, required: true },
+    password: { type: String, required: true },
+    organisationId: { type: Schema.Types.ObjectId, ref: "Organisation" },
+  },
+  { timestamps: true }
+);
+
+// Turbopack-safe getter
+export const User: Model<IUser> =
+  models.User || mongoose.model<IUser>("User", UserSchema);
+
+
+//
+// --- ORGANISATION MODEL ---
+//
+const OrganisationSchema = new Schema<IOrganisation>(
+  {
+    name: { type: String, required: true },
+  },
+  { timestamps: true }
+);
+
+export const Organisation: Model<IOrganisation> =
+  models.Organisation ||
+  mongoose.model<IOrganisation>("Organisation", OrganisationSchema);
+
+
+//
+// ---- OPTIONAL: HELPER TO ENSURE MODELS NEVER RETURN NULL ----
+//
+export const getModels = () => ({
+  User,
+  Organisation,
+});
+

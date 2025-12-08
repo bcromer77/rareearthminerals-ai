@@ -1,79 +1,73 @@
-// app/api/auth/signup/route.ts
+// src/app/api/auth/signup/route.ts
 
-import { NextRequest, NextResponse } from "next/server";
-import { connectDB } from "@/lib/db"; 
-import { getModel } from "@/lib/models"; // CRITICAL: Use the new model getter
+import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import { connectDB } from "@/lib/db";
+import { User, Organisation } from "@/lib/models";
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
-    // 1. Connect to the database (Must be run first)
     await connectDB();
 
-    // 2. Get Models safely using the helper function
-    const User = await getModel('User');
-    const Organisation = await getModel('Organisation');
-
-    // 3. Parse and Validate
     const body = await req.json();
-    const { email, password, organisationName, country } = body;
+    const { email, password, organisationName } = body;
 
-    if (!email || !password || !organisationName || !country) {
+    if (!email || !password) {
       return NextResponse.json(
-        { message: "Missing required fields." },
+        { error: "Email and password are required." },
         { status: 400 }
       );
     }
 
-    // 4. Check for existing user
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
+    // Ensure model is NOT null
+    if (!User || typeof User.findOne !== "function") {
       return NextResponse.json(
-        { message: "A user with this email already exists." },
-        { status: 409 }
+        { error: "User model failed to load." },
+        { status: 500 }
       );
     }
 
-    // 5. Find or Create Organisation
-    let organisation = await Organisation.findOne({ name: organisationName });
+    // Check if user already exists
+    const existingUser = await User.findOne({ email });
 
-    if (!organisation) {
-      organisation = await Organisation.create({
-        name: organisationName,
-        country,
-      });
+    if (existingUser) {
+      return NextResponse.json(
+        { error: "User already exists." },
+        { status: 400 }
+      );
     }
 
-    // 6. Create the new User
+    // Hash password
+    const hashed = await bcrypt.hash(password, 10);
+
+    // Create organisation if provided
+    let organisationId = null;
+
+    if (organisationName) {
+      const org = await Organisation.create({ name: organisationName });
+      organisationId = org._id;
+    }
+
+    // Create user
     const newUser = await User.create({
       email,
-      hashedPassword: password, 
-      organisationId: organisation._id,
-      role: 'admin',
+      password: hashed,
+      organisationId,
     });
 
-    // 7. Update Organisation to link the new user
-    await Organisation.findByIdAndUpdate(organisation._id, { $push: { users: newUser._id } });
-
-    // 8. Success Response
     return NextResponse.json(
       {
-        message: "Sign-up successful! User and Organization created.",
-        user: {
-          id: newUser._id,
-          email: newUser.email,
-          organisation: organisation.name,
-          role: newUser.role,
-        },
+        message: "Signup successful",
+        userId: newUser._id,
       },
       { status: 201 }
     );
-
-  } catch (error) {
-    console.error("Sign-up Error:", error);
-    // In case of any database error, roll back and return a 500
+  } catch (err: any) {
+    console.error("Signup error:", err);
     return NextResponse.json(
-      { message: "Internal server error during sign-up." },
+      { error: "Server error", details: err.message },
       { status: 500 }
     );
   }
 }
+
