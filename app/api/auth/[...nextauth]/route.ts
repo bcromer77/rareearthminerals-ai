@@ -1,81 +1,91 @@
-import NextAuth from "next-auth";
-import CredentialsProvider from "next-auth/providers/credentials";
-import { connectDB } from "@/lib/db"; // Ensure your DB connection is here
-import { User } from "@/models/User"; 
+// app/api/auth/[...nextauth]/route.ts
 
-const authOptions = {
+import NextAuth, { NextAuthOptions } from "next-auth";
+import CredentialsProvider from "next-auth/providers/credentials";
+import mongoose from "mongoose";
+import bcrypt from "bcrypt";
+
+const MONGO_URI = process.env.MONGO_URI;
+if (!MONGO_URI) throw new Error("Missing MONGO_URI env variable");
+
+if (mongoose.connection.readyState === 0) {
+  mongoose.connect(MONGO_URI, { bufferCommands: false });
+}
+
+const UserSchema = new mongoose.Schema({
+  email: { type: String, unique: true },
+  hashedPassword: String,
+  role: String,
+  organisationId: mongoose.Schema.Types.ObjectId,
+  credits: Number,
+});
+
+const User = mongoose.models.User || mongoose.model("User", UserSchema);
+
+export const authOptions: NextAuthOptions = {
   providers: [
     CredentialsProvider({
       name: "Credentials",
-      credentials: {
-        email: { label: "Email", type: "text" },
-        password: { label: "Password", type: "password" },
-      },
-      
+      credentials: { email: {}, password: {} },
+
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          return null;
-        }
+        if (!credentials?.email || !credentials?.password) return null;
 
-        try {
-          await connectDB();
-          const user = await User.findOne({ email: credentials.email });
+        const user = await User.findOne({ email: credentials.email });
 
-          if (!user) {
-            console.log("NextAuth: User not found.");
-            return null;
-          }
+        if (!user) return null;
 
-          const isValidPassword = await user.comparePassword(credentials.password);
+        const validPassword = await bcrypt.compare(
+          credentials.password,
+          user.hashedPassword
+        );
 
-          if (!isValidPassword) {
-            console.log("NextAuth: Invalid password.");
-            return null;
-          }
+        if (!validPassword) return null;
 
-          // Return the necessary user details for the token/session
-          return {
-            id: user._id.toString(),
-            email: user.email,
-            role: user.role,
-            organisationId: user.organisationId.toString(),
-            credits: user.credits,
-          };
-          
-        } catch (error) {
-          console.error("NextAuth Authorization Error:", error);
-          return null;
-        }
+        return {
+          id: user._id.toString(),
+          email: user.email,
+          organisationId: user.organisationId.toString(),
+          credits: user.credits,
+          role: user.role,
+        };
       },
     }),
   ],
-  
-  session: { strategy: "jwt" as const },
+
+  session: { strategy: "jwt" },
+
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
-        token.role = user.role;
+        token.id = user.id;
+        token.email = user.email;
         token.organisationId = user.organisationId;
-        token.credits = user.credits;
+        token.credits = user.credits;   // ✅ FIX: SEND CREDITS INTO TOKEN
+        token.role = user.role;
       }
       return token;
     },
+
     async session({ session, token }) {
-      if (token && session.user) {
-        session.user.role = token.role as string;
-        session.user.organisationId = token.organisationId as string;
-        session.user.credits = token.credits as number;
-      }
+      session.user = session.user || {};
+      session.user.id = token.id;
+      session.user.email = token.email;
+      session.user.organisationId = token.organisationId;
+      session.user.credits = token.credits;   // ✅ FIX: SESSION NOW RECEIVES CREDITS
+      session.user.role = token.role;
       return session;
     },
   },
-  secret: process.env.NEXTAUTH_SECRET,
+
   pages: {
     signIn: "/login",
     error: "/login",
   },
+
+  secret: process.env.NEXTAUTH_SECRET,
 };
 
 const handler = NextAuth(authOptions);
-
 export { handler as GET, handler as POST };
+

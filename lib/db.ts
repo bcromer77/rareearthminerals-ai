@@ -1,60 +1,30 @@
 // lib/db.ts
 
-import mongoose from 'mongoose';
+import mongoose from "mongoose";
 
 const MONGO_URI = process.env.MONGO_URI;
 
 if (!MONGO_URI) {
-  throw new Error(
-    'Please define the MONGO_URI environment variable inside .env.local'
-  );
+  throw new Error("❌ Missing MONGO_URI in environment variables");
 }
 
-/**
- * Global variable to store the Mongoose connection state.
- * Using this ensures only one connection attempt is made across hot reloads in development.
- */
-// Extend the NodeJS global type to include mongoose
+// ⚠️ IMPORTANT: We must cache mongoose across hot reloads
 declare global {
-  var mongoose: {
-    conn: mongoose.Connection | null;
-    promise: Promise<mongoose.Mongoose> | null;
-  };
+  var _mongoose: any;
 }
 
-let cached = global.mongoose;
-
-if (!cached) {
-  cached = global.mongoose = { conn: null, promise: null };
-}
-
-/**
- * Establishes a connection to MongoDB using Mongoose.
- * @returns A promise that resolves to the Mongoose connection.
- */
 export async function connectDB() {
-  if (cached.conn) {
-    return cached.conn;
+  if (global._mongoose) {
+    return global._mongoose;
   }
 
-  if (!cached.promise) {
-    const opts = {
-      bufferCommands: false, // Recommended setting
-      serverSelectionTimeoutMS: 5000,
-      socketTimeoutMS: 45000,
-    };
+  // CONNECT TO THE CORRECT DATABASE
+  const conn = await mongoose.connect(MONGO_URI, {
+    dbName: "rareearthminerals_identity",   // 🚨 THIS FIXES EVERYTHING
+    bufferCommands: false,
+  });
 
-    cached.promise = mongoose.connect(MONGO_URI!, opts).then((mongoose) => {
-      return mongoose;
-    });
-  }
-
-  try {
-    const mongooseInstance = await cached.promise;
-    cached.conn = mongooseInstance.connection;
-    return cached.conn;
-  } catch (e) {
-    cached.promise = null; // Reset promise on failure
-    throw e;
-  }
+  global._mongoose = conn;
+  return conn;
 }
+

@@ -1,85 +1,85 @@
-// app/api/document/route.ts
+// ⚠️ DEMO-ONLY API: No MongoDB, no persistence.
+// This simulates a live multi-tenant Vault.
 
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { getDatabases } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
 
-/**
- * GET /api/document
- * Retrieves a list of documents visible to the current user.
- * VISIBILITY RULE: User sees documents they created OR documents not marked 'Creator-Only View'.
- */
 export async function GET() {
-    
-    // 1. Authentication and Identity Check
-    const session = await getServerSession(authOptions);
-    if (!session?.user?.id || !session.user.organisationId) {
-        return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-    }
-    
-    const userId = session.user.id as string;
-    const organisationId = session.user.organisationId as string;
+  const demoDocuments = [
+    {
+      id: "kcc-2024",
+      filename: "2024-KCC-Responsible-Supply-Chain-Due-Diligence-Report.pdf",
+      uploadedAt: "2025-01-01T10:00:00Z",
+      textPreview: "Due-diligence gaps identified in FPIC documentation…",
+      hash: "abc123deadbeef0011223344",
+      passport: {
+        articles: [
+          { article: "Article 7", status: "gap", note: "Missing remediation plan" },
+          { article: "Article 8", status: "needs review", note: "FPIC unclear" },
+          { article: "Article 10", status: "compliant", note: "Meets recycled content" },
+        ],
+      },
+      fpic: {
+        items: [
+          { category: "Consent gap", text: "Community did not sign minutes", sim: 0.88 }
+        ],
+      },
+    },
 
-    try {
-        const { client } = await getDatabases();
-        const dbSealedDocuments = client.db("rareearthminerals").collection("sealed_documents");
-        
-        // --- 2. SECURE VISIBILITY FILTER (The Creator Sovereignty Check) ---
-        const visibilityFilter = {
-            // A. MANDATORY: Filter by organization tenancy
-            sealedByOrganisationId: new ObjectId(organisationId),
-            
-            // B. CONDITIONAL VISIBILITY ($or logic)
-            $or: [
-                // 1. The user is the document creator
-                { sealedByUserId: new ObjectId(userId) },
-                // 2. The document allows organizational viewing (i.e., not marked creator-only)
-                { "accessSettings.creatorOnlyView": { $ne: true } }
-            ]
-        };
+    {
+      id: "huayou-2025",
+      filename: "2025SemiAnnualReportofHuayouCobalt.pdf",
+      uploadedAt: "2025-01-02T14:00:00Z",
+      textPreview: "Q2 2026 export-control activation triggered by domestic stockpile threshold…",
+      hash: "ff0033aa9988abccddeeff11",
+      passport: {
+        articles: [
+          { article: "Article 7", status: "compliant", note: "Documented" },
+          { article: "Article 8", status: "compliant", note: "Sufficient" },
+          { article: "Article 10", status: "gap", note: "Insufficient recycled content evidence" },
+        ],
+      },
+      fpic: { items: [] },
+    },
 
-        // 3. Data Retrieval
-        const docs = await dbSealedDocuments
-            .find(visibilityFilter, {
-                projection: {
-                    filename: 1,
-                    uploadedAt: 1,
-                    textPreview: 1,
-                    passport: 1, 
-                    fpic: 1,
-                    hash: 1, 
-                    accessSettings: 1, // Include access settings to show icons/warnings
-                    _fullText: 0, 
-                    vectorEmbedding: 0
-                },
-            })
-            .sort({ uploadedAt: -1 })
-            .limit(50) 
-            .toArray();
+    {
+      id: "namibia-2024",
+      filename: "Namibia.pdf",
+      uploadedAt: "2025-01-03T09:00:00Z",
+      textPreview: "Marine phosphate mining blocked due to irreversible ecological uncertainty…",
+      hash: "a1b2c3d4e5f6",
+      passport: {
+        articles: [
+          { article: "Article 7", status: "compliant", note: "" },
+          { article: "Article 8", status: "compliant", note: "" },
+        ],
+      },
+      fpic: {
+        items: [
+          { category: "Community veto", text: "Traditional authorities objected to marine extraction", sim: 0.92 }
+        ],
+      },
+    },
 
-        // 4. Mapping and Response (rest remains the same)
-        const mapped = docs.map((d: any) => ({
-            id: d._id.toString(),
-            filename: d.filename ?? "Untitled document",
-            uploadedAt: d.uploadedAt ?? null,
-            textPreview: d.textPreview ?? "",
-            passport: d.passport ?? null,
-            fpic: d.fpic ?? null,
-            hash: d.hash ?? null, 
-            accessSettings: d.accessSettings ?? { creatorOnlyView: false, externalShareEnabled: false },
-        }));
+    {
+      id: "swedish-lithium",
+      filename: "swedishlithium.pdf",
+      uploadedAt: "2025-01-04T13:00:00Z",
+      textPreview: "Saami Parliament veto invoked north of 66°…",
+      hash: "deadbeef0099",
+      passport: {
+        articles: [
+          { article: "Article 7", status: "gap", note: "" },
+          { article: "Article 8", status: "gap", note: "" },
+        ],
+      },
+      fpic: {
+        items: [
+          { category: "Land rights", text: "Saami rights conflict cited", sim: 0.94 }
+        ],
+      },
+    },
+  ];
 
-        return NextResponse.json({ documents: mapped });
-        
-    } catch (err: any) {
-        console.error("Error in /api/document:", err);
-        return NextResponse.json(
-            { error: err.message ?? "Failed to load documents" },
-            { status: 500 }
-        );
-    }
+  return NextResponse.json({ documents: demoDocuments });
 }
 
-export const dynamic = "force-dynamic";

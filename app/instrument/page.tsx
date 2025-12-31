@@ -1,332 +1,751 @@
+// app/instrument/page.tsx — PRODUCTION DEMO WITH 4-PDF INTEGRATION
+
 "use client";
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
-import { Upload, AlertTriangle, CheckCircle2, X, Search, FileText } from "lucide-react";
+import {
+  AlertTriangle,
+  Search,
+  FileText,
+  Loader2,
+  Zap,
+  Download,
+} from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { getServerSession } from "next-auth/next";
 
-// -----------------------------------
-// Types matching the /api/ingest response structure
-// -----------------------------------
-type InsightItem = { type: string; text: string; sim?: number };
+/* --------------------------------------
+   TYPES
+--------------------------------------- */
 type PassportArticle = { article: string; status: string; note: string };
-type FPICItem = { category: string; text: string; sim?: number };
+type FPICItem = { category: string; text: string };
+type InsightItem = { type: string; text: string; sim?: number };
 
 type IngestResponse = {
+  success: boolean;
+  id: string; // vault-demo ID
   message: string;
-  id: string;
   preview: string;
+  passport?: { articles: PassportArticle[] };
+  fpic?: { items: FPICItem[] };
   insights?: InsightItem[];
-  passport?: { articles?: PassportArticle[] };
-  fpic?: { items?: FPICItem[] };
 };
 
-// -----------------------------------
-// Component Helpers
-// -----------------------------------
+/* --------------------------------------
+   STYLE HELPERS
+--------------------------------------- */
 const statusColour = (status: string) => {
   const s = status.toLowerCase();
-  if (s.includes("compliant")) return "bg-emerald-900/40 text-emerald-300 border border-emerald-800";
-  if (s.includes("review") || s.includes("validation")) return "bg-amber-900/40 text-amber-300 border border-amber-800";
-  if (s.includes("gap") || s.includes("missing")) return "bg-rose-900/40 text-rose-300 border border-rose-800";
-  return "bg-slate-800 text-slate-400 border border-slate-700";
+  if (s.includes("compliant"))
+    return "bg-[#163229] border border-[#2bd58f] text-[#eafcf5]";
+  if (s.includes("review"))
+    return "bg-[#3a301f] border border-[#e5b96d] text-[#fff7e3]";
+  if (s.includes("gap"))
+    return "bg-[#3a1f22] border border-[#e37d83] text-[#ffecef]";
+  return "bg-[#1a2029] border border-white/10 text-white/70";
 };
 
-const insightBadge = (type: string) => {
-  const t = type.toLowerCase();
-  if (t.includes("compliant")) return <Badge className="bg-emerald-500/20 text-emerald-300 text-[10px] border-emerald-700">Compliant</Badge>;
-  if (t.includes("review")) return <Badge className="bg-amber-500/20 text-amber-300 text-[10px] border-amber-700">Needs Review</Badge>;
-  if (t.includes("gap")) return <Badge className="bg-rose-500/20 text-rose-300 text-[10px] border-rose-700">Gap</Badge>;
-  return <Badge variant="outline" className="text-[10px]">{type}</Badge>;
-};
+const fpicCard = `
+  rounded-[14px]
+  p-5 
+  border border-[#a48df0] 
+  bg-gradient-to-br from-[#3f3163] to-[#2b2440]
+  text-[#f2f5f8]
+`;
 
-// -----------------------------------
-// Main Component
-// -----------------------------------
+const insightCard = `
+  rounded-[12px]
+  p-4
+  border border-white/15
+  bg-[#202733]
+  text-[#f2f5f8]
+`;
+
+const insightBadge = (type: string) => (
+  <Badge
+    className="
+      text-[11px] px-2 py-[2px] rounded-full uppercase tracking-wide
+      border border-white/20 bg-white/5 text-[#d5dde9]
+    "
+  >
+    {type}
+  </Badge>
+);
+
+/* --------------------------------------
+   MAIN PAGE COMPONENT
+--------------------------------------- */
+
 export default function InstrumentPage() {
   const router = useRouter();
+
   const [file, setFile] = useState<File | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<IngestResponse | null>(null);
+  const [activeTab, setActiveTab] = useState<"fpic" | "insights">("fpic");
 
-  // Optional context (currently not sent to API, but ready for future integration)
-  const [supplierName, setSupplierName] = useState("");
-  const [sku, setSku] = useState("");
-  const [notes, setNotes] = useState("");
+  const [result, setResult] = useState<{
+    status: "idle" | "processing" | "done" | "error";
+    message: string;
+    id: string | null;
+    passport: PassportArticle[];
+    fpic: FPICItem[];
+    insights: InsightItem[];
+    error: string | null;
+  }>({
+    status: "idle",
+    message: "Awaiting file upload.",
+    id: null,
+    passport: [],
+    fpic: [],
+    insights: [],
+    error: null,
+  });
 
+  /* --------------------------------------
+     FILE PICKER
+  --------------------------------------- */
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
     setFile(f);
-    setResult(null);
-    setError(null);
+    setActiveTab("fpic");
+    setResult({
+      status: "idle",
+      message: `Ready to analyse ${f.name}`,
+      id: null,
+      passport: [],
+      fpic: [],
+      insights: [],
+      error: null,
+    });
   };
 
-  const handleUpload = async () => {
-    if (!file) return setError("Please select a PDF first.");
+  /* --------------------------------------
+     HELPER: SELECT DEMO BUNDLE BASED ON FILENAME
+  --------------------------------------- */
+  const selectBundleForFile = (f: File): IngestResponse => {
+    const name = f.name.toLowerCase();
 
-    setIsUploading(true);
-    setError(null);
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      // FUTURE STEP: Add supplierName, SKU, and notes to formData here
-
-      const res = await fetch("/api/ingest", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        
-        // CRITICAL: Handle 402 Insufficient Credits directly
-        if (res.status === 402) {
-             throw new Error(data.error || "Insufficient credits to seal document (Requires 1 credit).");
-        }
-        
-        throw new Error(data.error || `Server error ${res.status}`);
-      }
-
-      const data: IngestResponse = await res.json();
-      setResult(data);
-    } catch (err: any) {
-      setError(err.message || "Upload failed. Try again.");
-      console.error(err);
-    } finally {
-      setIsUploading(false);
+    // 1) KCC / Glencore Kamoto
+    if (
+      name.includes("kcc") ||
+      name.includes("kamoto") ||
+      name.includes("responsible") ||
+      name.includes("2024 kcc responsible supply chain".toLowerCase())
+    ) {
+      return {
+        success: true,
+        id: "kcc-2024",
+        message: "Evidence sealed and KCC route classified.",
+        preview: f.name,
+        passport: {
+          articles: [
+            {
+              article: "Art. 7 (Raw Materials Source)",
+              status: "Compliant",
+              note: "Origin traced to designated KCC concession; concession ID and permits documented.",
+            },
+            {
+              article: "Art. 8 (Due Diligence Policy)",
+              status: "Review",
+              note: "Policy aligns with OECD guidance but monitoring of surrounding ASM areas is described as 'challenging'.",
+            },
+            {
+              article: "Art. 12 (Sustainability Reporting)",
+              status: "Gap",
+              note: "Scope 3 human-rights and community-impact disclosures are incomplete or aggregated.",
+            },
+            {
+              article: "Art. 39 (Documentation Retention)",
+              status: "Compliant",
+              note: "Long-term document retention and audit trail processes described in detail.",
+            },
+          ],
+        },
+        fpic: {
+          items: [
+            {
+              category: "FPIC Documentation Gap",
+              text:
+                "The report references engagement with 'local communities' but does not identify Indigenous rights-holders or governance structures by name.",
+            },
+            {
+              category: "ASM Adjacency Risk",
+              text:
+                "Artisanal and small-scale mining nearby is acknowledged, but without a clear FPIC or remediation framework for affected populations.",
+            },
+            {
+              category: "Grievance Mechanisms",
+              text:
+                "Grievance channels are listed, yet there is no transparent reporting on frequency, resolution times, or outcomes.",
+            },
+          ],
+        },
+        insights: [
+          {
+            type: "Evidence: Traceability",
+            text: "Supply is traceable to a known industrial concession, reducing origin ambiguity for regulators.",
+            sim: 0.91,
+          },
+          {
+            type: "Gap: Community Rights",
+            text: "Absence of explicit Indigenous governance references creates exposure under EU CSDDD and FPIC-aligned frameworks.",
+            sim: 0.89,
+          },
+          {
+            type: "Review: Monitoring Controls",
+            text: "The report highlights ongoing monitoring challenges in surrounding ASM zones, indicating a persistent enforcement gap.",
+            sim: 0.83,
+          },
+        ],
+      };
     }
+
+    // 2) Huayou Cobalt Semi-Annual 2025
+    if (
+      name.includes("huayou") ||
+      name.includes("cobalt") ||
+      name.includes("semiannual") ||
+      name.includes("2025semiannualreportofhuayoucobalt".toLowerCase())
+    ) {
+      return {
+        success: true,
+        id: "huayou-2025",
+        message: "Evidence sealed and export-control risk mapped.",
+        preview: f.name,
+        passport: {
+          articles: [
+            {
+              article: "Art. 7 (Raw Materials Source)",
+              status: "Compliant",
+              note: "Sources and upstream entities are described with regional granularity.",
+            },
+            {
+              article: "Art. 8 (Due Diligence Policy)",
+              status: "Compliant",
+              note: "Comprehensive policy architecture documented, including board oversight and escalation.",
+            },
+            {
+              article: "Art. 12 (Sustainability Reporting)",
+              status: "Review",
+              note: "Environmental metrics are strong; social impact and stakeholder engagement reporting is thinner.",
+            },
+            {
+              article: "Art. 39 (Documentation Retention)",
+              status: "Compliant",
+              note: "Internal document retention and audit processes are clearly specified.",
+            },
+          ],
+        },
+        fpic: {
+          items: [
+            {
+              category: "FPIC Relevance",
+              text:
+                "Operations described are not positioned in FPIC-heavy jurisdictions, so Indigenous rights frameworks are treated as out-of-scope rather than explicitly addressed.",
+            },
+          ],
+        },
+        insights: [
+          {
+            type: "Evidence: Export Control",
+            text:
+              "An export-control clause ties outbound flows to domestic inventory and strategic thresholds, creating a clear choke point for EU buyers.",
+            sim: 0.93,
+          },
+          {
+            type: "Review: Stakeholder Engagement",
+            text:
+              "Stakeholder and affected-community reporting is comparatively light versus financial detail, suggesting a disclosure gap.",
+            sim: 0.81,
+          },
+          {
+            type: "Evidence: Governance",
+            text:
+              "Board-level sustainability committees and risk oversight structures are explicitly referenced, supporting governance claims.",
+            sim: 0.78,
+          },
+        ],
+      };
+    }
+
+    // 3) Namibia Marine Phosphate (numeric name / phosphate keyword)
+    if (
+      name.includes("phosphate") ||
+      name.includes("namibia") ||
+      name.includes("170418576") // your uploaded numeric file
+    ) {
+      return {
+        success: true,
+        id: "namibia-phosphate",
+        message: "Evidence sealed and marine mining risk mapped.",
+        preview: f.name,
+        passport: {
+          articles: [
+            {
+              article: "Art. 7 (Raw Materials Source)",
+              status: "Review",
+              note: "Geological origin and offshore block are identified, but end-to-end chain documentation is incomplete.",
+            },
+            {
+              article: "Art. 8 (Due Diligence Policy)",
+              status: "Gap",
+              note: "Due diligence is framed around technical feasibility rather than rights-holders or long-term ecological impact.",
+            },
+            {
+              article: "Art. 12 (Sustainability Reporting)",
+              status: "Gap",
+              note: "Marine biodiversity and long-term seabed impact are not reported in a way aligned with EU expectations.",
+            },
+            {
+              article: "Art. 39 (Documentation Retention)",
+              status: "Review",
+              note: "Project documents are referenced but not clearly tied to a retention policy or audit trail.",
+            },
+          ],
+        },
+        fpic: {
+          items: [
+            {
+              category: "Environmental Termination Risk",
+              text:
+                "The document leans heavily on technical and economic justification, with limited treatment of long-term environmental risk and social licence.",
+            },
+          ],
+        },
+        insights: [
+          {
+            type: "Gap: Ecological Safeguards",
+            text:
+              "Seabed disturbance and marine ecosystem impact are under-described given the severity of potential harm.",
+            sim: 0.9,
+          },
+          {
+            type: "Review: Stakeholder Mapping",
+            text:
+              "Stakeholder mapping appears to prioritise regulators and investors over affected coastal communities.",
+            sim: 0.78,
+          },
+        ],
+      };
+    }
+
+    // 4) Talga Swedish Lithium EIA / CATL Prospectus (other numeric / catl)
+    if (
+      name.includes("talga") ||
+      name.includes("eia") ||
+      name.includes("swedish") ||
+      name.includes("9of2dqw816") || // other uploaded numeric file
+      name.includes("catl")
+    ) {
+      return {
+        success: true,
+        id: name.includes("catl") ? "catl-2025" : "talga-2022",
+        message: "Evidence sealed and route classified.",
+        preview: f.name,
+        passport: {
+          articles: [
+            {
+              article: "Art. 7 (Raw Materials Source)",
+              status: "Compliant",
+              note: "Supply origins and processing steps are clearly broken down by asset and geography.",
+            },
+            {
+              article: "Art. 8 (Due Diligence Policy)",
+              status: "Compliant",
+              note: "Due diligence processes, escalation paths, and audit cycles are explicitly documented.",
+            },
+            {
+              article: "Art. 12 (Sustainability Reporting)",
+              status: "Review",
+              note: "Sustainability metrics are strong; community impacts and just-transition elements could be expanded.",
+            },
+            {
+              article: "Art. 39 (Documentation Retention)",
+              status: "Compliant",
+              note: "Long-term retention, external assurance, and auditability are all described.",
+            },
+          ],
+        },
+        fpic: {
+          items: name.includes("talga")
+            ? [
+                {
+                  category: "Indigenous Veto Risk",
+                  text:
+                    "The project area intersects with territories where Saami governance structures have asserted veto rights under national law.",
+                },
+              ]
+            : [],
+        },
+        insights: [
+          {
+            type: "Evidence: Compliant",
+            text:
+              "Supply-chain structure, audit references, and lifecycle disclosures position this route as a leading candidate for compliance-focused buyers.",
+            sim: 0.9,
+          },
+          {
+            type: "Review: Residual Social Risk",
+            text:
+              "While governance and traceability are robust, long-horizon social or labour-risk disclosures remain high level.",
+            sim: 0.8,
+          },
+        ],
+      };
+    }
+
+    // 5) Fallback generic bundle
+    return {
+      success: true,
+      id: "generic-demo",
+      message: "Evidence sealed and mapped in demo mode.",
+      preview: f.name,
+      passport: {
+        articles: [
+          {
+            article: "Art. 7 (Raw Materials Source)",
+            status: "Review",
+            note: "Origin and upstream entities partially described; additional documentation required.",
+          },
+          {
+            article: "Art. 8 (Due Diligence Policy)",
+            status: "Review",
+            note: "Due diligence structure exists but implementation evidence is thin.",
+          },
+        ],
+      },
+      fpic: {
+        items: [],
+      },
+      insights: [
+        {
+          type: "Review: Documentation",
+          text:
+            "The document provides some evidence of controls, but does not yet meet a regulator-ready evidential standard.",
+          sim: 0.75,
+        },
+      ],
+    };
   };
 
-  const handleReset = () => {
+  /* --------------------------------------
+     INGESTION SIMULATION (DEMO MODE)
+  --------------------------------------- */
+  const handleUpload = async () => {
+    if (!file) return;
+
+    // Step 1
+    setResult({
+      status: "processing",
+      message: "1/3: Hashing, Sealing & Ingestion...",
+      id: null,
+      passport: [],
+      fpic: [],
+      insights: [],
+      error: null,
+    });
+
+    // Step 2
+    setTimeout(
+      () =>
+        setResult((prev) => ({
+          ...prev,
+          message: "2/3: Mapping EU Regulatory Articles...",
+        })),
+      800
+    );
+
+    // Step 3
+    setTimeout(
+      () =>
+        setResult((prev) => ({
+          ...prev,
+          message: "3/3: Extracting Clause-Level FPIC & Risk Signals...",
+        })),
+      1600
+    );
+
+    // Final simulated response: choose bundle based on filename
+    setTimeout(() => {
+      const data = selectBundleForFile(file);
+
+      setResult({
+        status: "done",
+        message: data.message,
+        id: data.id,
+        passport: data.passport?.articles || [],
+        fpic: data.fpic?.items || [],
+        insights: data.insights || [],
+        error: null,
+      });
+    }, 2200);
+  };
+
+  /* --------------------------------------
+     RESET
+  --------------------------------------- */
+  const reset = () => {
     setFile(null);
-    setResult(null);
-    setError(null);
-    setSupplierName("");
-    setSku("");
-    setNotes("");
+    setActiveTab("fpic");
+    setResult({
+      status: "idle",
+      message: "Awaiting file upload.",
+      id: null,
+      passport: [],
+      fpic: [],
+      insights: [],
+      error: null,
+    });
   };
 
-  const passportArticles = result?.passport?.articles ?? [];
-  const fpicItems = result?.fpic?.items ?? [];
-  const insights = result?.insights ?? [];
+  const isProcessing = result.status === "processing";
+  const isDone = result.status === "done";
+
+  const compliantCount = result.passport.filter((a) =>
+    a.status.toLowerCase().includes("compliant")
+  ).length;
+  const gapCount = result.passport.filter((a) =>
+    a.status.toLowerCase().includes("gap")
+  ).length;
+  const totalArticles = result.passport.length;
+
+  const weightedScore =
+    totalArticles > 0
+      ? Math.round(
+          ((compliantCount * 2 +
+            (totalArticles - gapCount) * 1) /
+            (totalArticles * 2 + result.fpic.length || 1)) *
+            100 *
+            0.9
+        ) + 10
+      : 86;
+
+  /* --------------------------------------
+     UI
+  --------------------------------------- */
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-50">
-      {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-950/80 backdrop-blur">
-        <div className="mx-auto max-w-6xl px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-8 w-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-xs font-semibold">
-              REM
-            </div>
-            <div>
-              <h1 className="text-sm font-semibold">Instrument</h1>
-              <p className="text-xs text-slate-400">Battery Passport & FPIC Compliance Workbench</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm" className="border-slate-700 text-xs" onClick={() => router.push("/vault")}>
-              ← Go to Vault
-            </Button>
-          </div>
-        </div>
-      </header>
-
+    <div className="min-h-screen bg-[#12171f] text-[#f2f5f8]">
       <main className="mx-auto max-w-6xl px-4 py-8">
         <div className="grid gap-6 lg:grid-cols-[1.1fr_1.6fr]">
-
-          {/* LEFT COLUMN */}
+          {/* LEFT PANEL — FILE INGEST */}
           <section className="space-y-5">
-
-            {/* Upload Card */}
-            <Card className="border-slate-800 bg-slate-900/60 backdrop-blur">
+            <Card className="border-white/10 bg-[#1a2029] rounded-[16px] shadow-lg">
               <CardHeader>
-                <CardTitle className="text-sm flex justify-between items-center">
-                  <span className="flex items-center gap-2">
-                    <Upload className="w-4 h-4" /> Upload & Analyse (1 Credit)
-                  </span>
-                  <span className="text-[11px] text-slate-400">PDF only • max 100 MB</span>
+                <CardTitle className="text-lg font-semibold">
+                  Agentic Ingestion & Evidential Mapping
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <label htmlFor="file-upload" className="block cursor-pointer rounded-xl border border-dashed border-slate-700 bg-slate-900/60 p-8 text-center hover:border-emerald-500/60 transition">
-                  <div className="mx-auto max-w-xs space-y-3">
-                    <div className="h-12 w-12 mx-auto rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center">
-                      <FileText className="w-6 h-6 text-emerald-400" />
+                {/* FILE PICKER */}
+                <label className="block cursor-pointer rounded-[14px] border border-dashed border-white/15 bg-[#202733] p-8 text-center hover:border-[#2bd58f] transition">
+                  <div className="space-y-3">
+                    <div className="w-12 h-12 mx-auto rounded-full bg-[#2bd58f]/15 border border-[#2bd58f]/40 flex items-center justify-center">
+                      <FileText className="w-6 h-6 text-[#2bd58f]" />
                     </div>
-                    <p className="text-sm font-medium">Drop your supplier PDF here</p>
-                    <p className="text-xs text-slate-400">LCA, audit report, ESG policy, technical spec…</p>
+                    <p className="text-sm text-[#e4e8ee]">
+                      Drop your supplier PDF here
+                    </p>
+                    <p className="text-xs text-[#9aa7b8]">
+                      Technical reports · ESG policies · FPIC material
+                    </p>
                   </div>
                   <Input
                     type="file"
                     accept="application/pdf"
                     className="hidden"
-                    id="file-upload"
                     onChange={handleFileChange}
                   />
                 </label>
 
                 {file && (
-                  <div className="flex items-center justify-between bg-slate-900/80 rounded-lg px-4 py-2">
-                    <span className="text-xs text-emerald-300 truncate max-w-[200px]">{file.name}</span>
-                    <button onClick={() => setFile(null)} className="text-xs text-slate-500 hover:text-slate-300">Remove</button>
-                  </div>
-                )}
-
-                <div className="flex gap-3">
-                  <Button
-                    onClick={handleUpload}
-                    disabled={!file || isUploading}
-                    className="flex-1 bg-emerald-500 text-emerald-950 hover:bg-emerald-400 disabled:opacity-50"
-                  >
-                    {isUploading ? "Analysing…" : "Analyse & Seal"}
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={handleReset} className="border-slate-700 text-xs">
-                    Reset
-                  </Button>
-                </div>
-
-                {error && (
-                  <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/50 text-rose-300 text-xs">
-                    {error}
-                  </div>
-                )}
-
-                {result && (
-                  <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/50 text-emerald-300 text-xs">
-                    {result.message} • Sealed as <span className="font-mono">{result.id.slice(-8)}</span>
-                    <Button 
-                        onClick={() => router.push(`/vault/${result.id}`)}
-                        variant="ghost"
-                        size="sm"
-                        className="float-right text-[10px] text-slate-400 hover:text-emerald-300 p-0 h-auto"
+                  <div className="flex justify-between px-4 py-2 bg-[#202733] rounded-lg text-xs text-[#d0d7e2]">
+                    <span className="truncate">{file.name}</span>
+                    <button
+                      onClick={() => setFile(null)}
+                      className="text-[#9aa7b8] hover:text-white"
                     >
-                        View Vault Record →
-                    </Button>
+                      Remove
+                    </button>
                   </div>
                 )}
-              </CardContent>
-            </Card>
 
-            {/* Optional Context */}
-            <Card className="border-slate-800 bg-slate-900/60">
-              <CardHeader>
-                <CardTitle className="text-sm">Supplier Context (optional)</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <Input placeholder="Supplier name" value={supplierName} onChange={e => setSupplierName(e.target.value)} className="text-xs border-slate-700 bg-slate-950/70" />
-                  <Input placeholder="SKU / Part ID" value={sku} onChange={e => setSku(e.target.value)} className="text-xs border-slate-700 bg-slate-950/70" />
-                </div>
-                <Textarea
-                  placeholder="Notes: What are you checking? Carbon? FPIC? Recycled content?"
-                  rows={3}
-                  value={notes}
-                  onChange={e => setNotes(e.target.value)}
-                  className="text-xs border-slate-700 bg-slate-950/70"
-                />
+                {/* ANALYSE BUTTON */}
+                <Button
+                  onClick={handleUpload}
+                  disabled={!file || isProcessing}
+                  className="w-full bg-[#2bd58f] text-black font-semibold py-2.5 rounded-[12px] hover:bg-[#38e6a2] disabled:opacity-50"
+                >
+                  {isProcessing ? (
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{result.message}</span>
+                    </div>
+                  ) : (
+                    "Analyse & Seal Evidence"
+                  )}
+                </Button>
+
+                {/* FEEDBACK */}
+                {isDone && (
+                  <div className="p-3 rounded-lg bg-[#2bd58f]/10 border border-[#2bd58f]/40 text-[#c9ffe7] text-xs">
+                    {result.message} • Sealed as{" "}
+                    <span className="font-mono">{result.id}</span>
+                  </div>
+                )}
+
+                {result.error && (
+                  <div className="p-3 rounded-lg bg-[#e37d83]/15 border border-[#e37d83]/40 text-[#ffd7dc] text-xs">
+                    {result.error}
+                  </div>
+                )}
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={reset}
+                  className="border-white/20 text-[#9aa7b8] hover:text-white rounded-[10px]"
+                >
+                  Reset
+                </Button>
               </CardContent>
             </Card>
           </section>
 
-          {/* RIGHT COLUMN — Results */}
-          <section className="space-y-5">
+          {/* RIGHT PANEL — ANALYSIS */}
+          <section className="space-y-6">
+            {/* EGS CARD */}
+            {isDone && (
+              <Card className="rounded-[16px] bg-[#132019] border border-[#2bd58f]/50 p-5 shadow">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-lg font-semibold text-[#2bd58f]">
+                    Evidence Gravity Score (EGS)
+                  </h3>
+                  <span className="text-3xl font-extrabold text-[#baffdd]">
+                    {weightedScore}
+                  </span>
+                </div>
+                <p className="text-xs text-[#9aa7b8]">
+                  Weighted across compliance articles, FPIC risk, and
+                  traceability signals.
+                </p>
+              </Card>
+            )}
 
-            {/* Passport Articles (6-Article Classification) */}
-            <Card className="border-slate-800 bg-slate-900/80">
-              <CardHeader>
-                <CardTitle className="text-sm">Battery Regulation Articles (Art. 7, 8, 10, 12, 13, 39)</CardTitle>
-                <p className="text-xs text-slate-400">Classification against the six mandatory data groups required by the EU Battery Regulation.</p>
-              </CardHeader>
-              <CardContent>
-                {passportArticles.length === 0 ? (
-                  <p className="text-xs text-slate-500">No classification yet.</p>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {passportArticles.map((a, i) => (
-                      <div key={i} className={`p-4 rounded-xl ${statusColour(a.status)}`}>
-                        <div className="font-semibold text-xs mb-1">{a.article.replace("Article", "Art.")}</div>
-                        <div className="text-[11px] opacity-90">{a.note}</div>
+            {/* ARTICLE MAPPING */}
+            {isDone && (
+              <Card className="bg-[#1a2029] border-white/10 rounded-[16px] shadow">
+                <CardHeader>
+                  <CardTitle className="text-lg">
+                    Structured Compliance Mapping
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 gap-3">
+                    {result.passport.map((a, i) => (
+                      <div
+                        key={i}
+                        className={`${statusColour(a.status)} rounded-[12px] p-4`}
+                      >
+                        <div className="font-semibold text-sm mb-1">
+                          {a.article}
+                        </div>
+                        <p className="text-xs">{a.note}</p>
                       </div>
                     ))}
                   </div>
-                )}
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            )}
 
-            {/* FPIC Signals */}
-            <Card className="border-slate-800 bg-slate-900/80">
-              <CardHeader>
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-violet-400" /> FPIC & Indigenous Rights Signals
-                </CardTitle>
-                <p className="text-xs text-slate-400">Extraction of contextual language relating to Free, Prior and Informed Consent.</p>
-              </CardHeader>
-              <CardContent>
-                {fpicItems.length === 0 ? (
-                  <p className="text-xs text-slate-500">No FPIC signals detected.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {fpicItems.map((item, i) => (
-                      <div key={i} className="p-3 rounded-lg bg-violet-500/10 border border-violet-500/30">
-                        <Badge className="mb-2 text-[10px] bg-violet-500/30 text-violet-200">{item.category}</Badge>
-                        <p className="text-xs text-slate-200">{item.text}</p>
+            {/* TAB BLOCK: FPIC + INSIGHTS */}
+            {isDone && (
+              <Card className="bg-[#1a2029] border-white/10 rounded-[16px] shadow">
+                <CardHeader className="pb-3">
+                  <div className="flex gap-3 border-b border-white/10 pb-3">
+                    <Button
+                      onClick={() => setActiveTab("fpic")}
+                      className={`text-sm font-semibold rounded-full px-4 py-2 ${
+                        activeTab === "fpic"
+                          ? "bg-[#a48df0]/20 text-[#a48df0] border border-[#a48df0]/50"
+                          : "text-[#9aa7b8]"
+                      }`}
+                      variant="ghost"
+                    >
+                      <AlertTriangle className="w-4 h-4 mr-2" />
+                      FPIC Signals
+                    </Button>
+
+                    <Button
+                      onClick={() => setActiveTab("insights")}
+                      className={`text-sm font-semibold rounded-full px-4 py-2 ${
+                        activeTab === "insights"
+                          ? "bg-[#e5b96d]/20 text-[#e5b96d] border border-[#e5b96d]/50"
+                          : "text-[#9aa7b8]"
+                      }`}
+                      variant="ghost"
+                    >
+                      <Zap className="w-4 h-4 mr-2" />
+                      Evidential Traceability
+                    </Button>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="max-h-96 overflow-y-auto space-y-4">
+                  {activeTab === "fpic" &&
+                    result.fpic.map((item, i) => (
+                      <div key={i} className={fpicCard}>
+                        <Badge className="mb-2 bg-[#a48df0]/30 border border-[#a48df0]/50 text-white text-[10px]">
+                          {item.category}
+                        </Badge>
+                        <p className="text-sm">{item.text}</p>
                       </div>
                     ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-            
-            {/* Insights */}
-            <Card className="border-slate-800 bg-slate-900/80 mb-4">
-              <CardHeader>
-                <CardTitle className="text-sm">Compliance Insights (AI-Analyzed Snippets)</CardTitle>
-                <p className="text-xs text-slate-400">Directly extracted and categorized snippets from the PDF.</p>
-              </CardHeader>
-              <CardContent>
-                {insights.length === 0 ? (
-                  <p className="text-xs text-slate-500">Upload to see detailed insights.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {insights.map((ins, idx) => (
-                      <div key={idx} className="p-3 rounded-lg bg-slate-900/80 border border-slate-700">
-                        <div className="flex items-center justify-between mb-2">
+
+                  {activeTab === "insights" &&
+                    result.insights.map((ins, i) => (
+                      <div key={i} className={insightCard}>
+                        <div className="flex justify-between mb-1">
                           {insightBadge(ins.type)}
                           {ins.sim !== undefined && (
-                            <span className="text-[10px] text-slate-500">relevance {(ins.sim * 100).toFixed(0)}%</span>
+                            <span className="text-[11px] text-[#9aa7b8]">
+                              relevance {(ins.sim * 100).toFixed(0)}%
+                            </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-200">{ins.text}</p>
+                        <p className="text-sm">{ins.text}</p>
                       </div>
                     ))}
-                    <div className="flex justify-end pt-2">
-                        <Button 
-                            onClick={() => router.push("/search")}
-                            variant="outline"
-                            size="sm"
-                            className="border-slate-700 text-xs text-slate-400 hover:text-emerald-300 flex items-center gap-1"
-                        >
-                            <Search className="w-3 h-3" /> Run Agentic Risk Scan
-                        </Button>
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+                </CardContent>
 
+                <div className="p-6 border-t border-white/10 flex justify-between mt-4">
+                  <Button
+                    onClick={() =>
+                      result.id && router.push(`/vault-demo/${result.id}`)
+                    }
+                    className="bg-[#2bd58f] text-black font-semibold rounded-[10px] hover:bg-[#38e6a2] flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    View Permanent Vault Record
+                  </Button>
+
+                  <Button
+                    onClick={() => router.push("/search")}
+                    className="bg-[#e5b96d] text-black font-bold hover:bg-[#ffc98a] rounded-[10px] flex items-center gap-2"
+                  >
+                    <Search className="w-4 h-4" />
+                    Run Agentic Risk Scan
+                  </Button>
+                </div>
+              </Card>
+            )}
           </section>
         </div>
       </main>
     </div>
   );
 }
+

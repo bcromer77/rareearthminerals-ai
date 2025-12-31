@@ -1,67 +1,88 @@
-// lib/auth.ts — FINAL, BULLETPROOF, WORKS 100%
+// lib/auth.ts — FINAL WORKING VERSION
+
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
-import { connectToDatabase } from "@/lib/mongodb";
-import mongoose from "mongoose";
+import bcrypt from "bcrypt";
+import { getDatabases } from "@/lib/mongodb";  // ✅ FIXED
 
 export const authOptions: NextAuthOptions = {
   providers: [
     CredentialsProvider({
-      name: "Founder",
+      name: "Credentials",
+
       credentials: {
         email: { label: "Email", type: "text" },
+        password: { label: "Password", type: "password" },
       },
+
       async authorize(credentials) {
-        if (credentials?.email !== "you@rareearthminerals.ai") return null;
+        if (!credentials?.email || !credentials?.password) return null;
 
-        try {
-          const client = await connectToDatabase();
-          const db = client.connection.db; // This is the correct way
+        // ✅ Load identity database
+        const { dbIdentity } = await getDatabases();
 
-          const user = await db
-            .collection("users")
-            .findOne({ email: "you@rareearthminerals.ai" });
+        // Users live in rareearthminerals_identity.users
+        const user = await dbIdentity.collection("users").findOne({
+          email: credentials.email,
+        });
 
-          if (!user) {
-            console.log("User not found in Atlas");
-            return null;
-          }
-
-          console.log("FOUNDER LOGGED IN SUCCESSFULLY");
-
-          return {
-            id: user._id.toString(),
-            email: user.email,
-            name: user.name || "Founder",
-            role: "admin",
-            organisationId: user.organisationId?.toString() || "default",
-            credits: user.credits || 999999,
-          };
-        } catch (error) {
-          console.error("Auth error:", error);
+        if (!user) {
+          console.log("❌ User not found");
           return null;
         }
+
+        const validPassword = await bcrypt.compare(
+          credentials.password,
+          user.hashedPassword
+        );
+
+        if (!validPassword) {
+          console.log("❌ Invalid password");
+          return null;
+        }
+
+        // ✅ What becomes part of the JWT
+        return {
+          id: user._id.toString(),
+          email: user.email,
+          organisationId: user.organisationId?.toString(),
+          credits: user.credits ?? 0,
+          role: user.role ?? "user",
+        };
       },
     }),
   ],
+
+  session: { strategy: "jwt" },
+
   callbacks: {
     jwt({ token, user }) {
       if (user) {
         token.id = user.id;
-        token.role = "admin";
+        token.email = user.email;
         token.organisationId = user.organisationId;
         token.credits = user.credits;
+        token.role = user.role;
       }
       return token;
     },
+
     session({ session, token }) {
+      session.user = session.user || {};
       session.user.id = token.id as string;
-      session.user.role = token.role as string;
+      session.user.email = token.email as string;
       session.user.organisationId = token.organisationId as string;
       session.user.credits = token.credits as number;
+      session.user.role = token.role as string;
       return session;
     },
   },
-  pages: { signIn: "/login" },
-  secret: process.env.NEXTAUTH_SECRET,
+
+  pages: {
+    signIn: "/login",
+    error: "/login",
+  },
+
+  secret: process.env.NEXTauth_SECRET ?? process.env.NEXTAUTH_SECRET,
 };
+

@@ -1,8 +1,11 @@
 // models/User.ts
-import { Schema, Document, Types } from "mongoose";
-import * as bcrypt from "bcrypt";
 
-// 1. Interface (MUST be exported)
+import mongoose, { Schema, Document, Types } from "mongoose";
+import bcrypt from "bcrypt";
+
+// -------------------------
+// 1. Interface
+// -------------------------
 export interface IUser extends Document {
   email: string;
   hashedPassword: string;
@@ -15,8 +18,10 @@ export interface IUser extends Document {
   comparePassword: (password: string) => Promise<boolean>;
 }
 
-// 2. Schema (MUST be exported)
-export const UserSchema: Schema = new Schema({
+// -------------------------
+// 2. Schema
+// -------------------------
+const UserSchema = new Schema<IUser>({
   email: { type: String, required: true, unique: true },
   hashedPassword: { type: String, required: true },
   createdAt: { type: Date, default: Date.now },
@@ -36,19 +41,24 @@ export const UserSchema: Schema = new Schema({
   deleteRequestedAt: { type: Date, default: null },
 });
 
-// 3. Pre-save Hook (Hooks remain on the schema)
-UserSchema.pre<IUser>("save", async function (next) {
+// Hash on save
+UserSchema.pre("save", async function (next) {
   if (this.isModified("hashedPassword")) {
     this.hashedPassword = await bcrypt.hash(this.hashedPassword, 10);
   }
   next();
 });
 
-// 4. Custom Method (Method remains on the schema)
-UserSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
-  return await bcrypt.compare(candidatePassword, this.hashedPassword);
+// Password comparison
+UserSchema.methods.comparePassword = async function (candidate: string) {
+  return await bcrypt.compare(candidate, this.hashedPassword);
 };
 
-// 5. Final Export (Export a simple, non-Mongoose placeholder)
-// This avoids crashing the compiler and relies on the getter to register the model later.
-export const User = null;
+// -------------------------
+// 3. SAFE EXPORT (Next.js hot reload safe)
+// -------------------------
+export const User =
+  mongoose.models.User || mongoose.model<IUser>("User", UserSchema);
+
+export { UserSchema }; // <-- REQUIRED for your NextAuth import
+
