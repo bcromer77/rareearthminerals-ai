@@ -43,3 +43,9 @@ risk/
 temp/
 .vercel/
 node_modules/
+
+# local/demo files
+PDF/
+.env*
+.next/
+node_modules/
