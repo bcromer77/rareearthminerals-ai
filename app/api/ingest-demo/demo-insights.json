@@ -1,0 +1,18 @@
+[
+  {
+    "type": "Governance Risk",
+    "text": "Supplier due diligence relies on voluntary attestations without third-party validation.",
+    "sim": 0.91
+  },
+  {
+    "type": "Environmental Impact",
+    "text": "Carbon intensity of extraction operations exceeds EU reference benchmarks.",
+    "sim": 0.84
+  },
+  {
+    "type": "Safety",
+    "text": "Thermal runaway prevention measures validated across 400-cycle testing.",
+    "sim": 0.77
+  }
+]
+

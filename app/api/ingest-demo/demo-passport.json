@@ -1,0 +1,11 @@
+{
+  "articles": [
+    { "article": "Art. 7 – Carbon Footprint", "status": "Compliant", "note": "Lifecycle emissions disclosed in section 4.1." },
+    { "article": "Art. 8 – Recycled Content", "status": "Gap", "note": "Only partial reporting of cobalt recycled percentages." },
+    { "article": "Art. 10 – Due Diligence", "status": "Review", "note": "Supplier governance policy requires validation." },
+    { "article": "Art. 12 – Safety", "status": "Compliant", "note": "Thermal runaway mitigation included." },
+    { "article": "Art. 13 – Performance", "status": "Compliant", "note": "Cycle durability test data included." },
+    { "article": "Art. 39 – Traceability", "status": "Gap", "note": "Missing chain-of-custody verification." }
+  ]
+}
+
